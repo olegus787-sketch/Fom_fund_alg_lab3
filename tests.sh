@@ -28,6 +28,14 @@ expected_line() {
 program_name=lab01
 output=$(run lab01 31 4)
 expected_line '1F'
+output=$(run lab01 -255 4)
+expected_line '-FF'
+output=$(run lab01 -0 1)
+expected_line '0'
+output=$(run lab01 1023 5)
+expected_line 'VV'
+if run lab01 31 6 2>/dev/null; then exit 1; fi
+if run lab01 12x 3 2>/dev/null; then exit 1; fi
 echo '01 OK'
 
 # Два зала. Три доклада можно провести, четвёртый пересекается с выбранными.
