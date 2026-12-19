@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 typedef enum {
     OK, END, INVALID, RANGE, MEMORY, IO, NOT_FOUND, DUPLICATE, DOMAIN
@@ -229,7 +230,7 @@ typedef struct Change {
     struct Change *next;
 } Change;
 
-typedef struct { Person *head; Change *history; size_t changes; uintmax_t last_id; } Village;
+typedef struct { Person *head; Change *history; size_t changes, undone; uintmax_t last_id; const char *source; } Village;
 
 static void clear_liver(Liver *l)
 {
@@ -293,12 +294,15 @@ static Status locate(Village *v, uintmax_t id, Person ***slot)
     return NOT_FOUND;
 }
 
+static void discard_history(Village *v);
+
 static Status new_change(Village *v, Action action, Person *p, Change **record)
 {
     if (!v || !p || !record) return INVALID;
-    if (v->changes == SIZE_MAX) return RANGE;
+    if (!v->undone && v->changes == SIZE_MAX) return RANGE;
     Change *c = malloc(sizeof *c);
     if (!c) return MEMORY;
+    if (v->undone) discard_history(v);
     *c = (Change){.action = action, .person = p, .next = v->history};
     *record = c;
     return OK;
@@ -356,36 +360,35 @@ static void discard_history(Village *v)
         if (c->action == CHANGED) clear_liver(&c->previous);
         free(c);
     }
-    v->changes = 0;
+    v->changes = v->undone = 0;
 }
 
 static Status undo(Village *v, size_t *undone)
 {
     if (!v || !undone) return INVALID;
-    /* Свежая правка лежит в начале журнала, поэтому идём с конца истории. */
-    *undone = v->changes / 2;
-    for (size_t i = 0; i < *undone; ++i) {
-        Change *c = v->history;
-        if (c->action == REMOVED) {
-            insert(v, c->person);
-        } else {
-            Person **slot;
-            Status st = locate(v, c->person->id, &slot);
-            if (st != OK) return st;
-            Person *p = *slot;
-            *slot = p->next;
-            if (c->action == ADDED) clear_person(p);
-            else {
-                clear_liver(&p->data);
-                p->data = c->previous;
-                insert(v, p);
-            }
+    *undone = 0;
+    if (v->undone >= v->changes / 2) return OK;
+    Change *c = v->history;
+    if (c->action == REMOVED) {
+        insert(v, c->person);
+    } else {
+        Person **slot;
+        Status st = locate(v, c->person->id, &slot);
+        if (st != OK) return st;
+        Person *p = *slot;
+        *slot = p->next;
+        if (c->action == ADDED) clear_person(p);
+        else {
+            clear_liver(&p->data);
+            p->data = c->previous;
+            insert(v, p);
         }
-        v->history = c->next;
-        --v->changes;
-        free(c);
     }
-    discard_history(v);
+    v->history = c->next;
+    free(c);
+    ++v->undone;
+    *undone = 1;
+    if (v->undone == v->changes / 2) discard_history(v);
     return OK;
 }
 
@@ -400,6 +403,11 @@ static Status print_record(FILE *out, const Person *p, bool show_id)
 
 static Status export(const Village *v, const char *path)
 {
+    if (!v || !path || !*path || !v->source || !strcmp(v->source, path)) return INVALID;
+    struct stat input, output;
+    if (stat(v->source, &input) != 0) return IO;
+    if (stat(path, &output) == 0 && input.st_dev == output.st_dev &&
+        input.st_ino == output.st_ino) return INVALID;
     FILE *out = NULL;
     Status st = open_file(path, "w", &out);
     for (const Person *p = v->head; st == OK && p; p = p->next)
@@ -510,7 +518,7 @@ static Status interact(Village *v)
 int main(int argc, char **argv)
 {
     Status st = arg_count(argc, argv, 2, 2);
-    Village v = {0};
+    Village v = {.source = st == OK ? argv[1] : NULL};
     FILE *in = NULL;
     if (st == OK) st = open_file(argv[1], "r", &in);
     if (st == OK) st = load(in, &v);

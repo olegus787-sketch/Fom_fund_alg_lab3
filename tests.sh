@@ -102,6 +102,25 @@ DATA
 output=$(cat "$tmp/residents-out")
 expected_line 'Petrova Anna - 29 02 2004 W 900'
 expected_line 'Ivanov Ivan - 10 05 1980 M 700'
+ln "$tmp/residents" "$tmp/alias"
+output=$(run lab07 "$tmp/residents" 2>"$tmp/errors" <<DATA
+add One A - 01 01 1990 M 100
+add Two A - 01 01 1991 M 100
+add Three A - 01 01 1992 M 100
+remove 1
+undo
+undo
+undo
+save $tmp/alias
+save $tmp/after
+quit
+DATA
+)
+test "$(printf '%s\n' "$output" | grep -c '^Undone: 1$')" = 2
+expected_line 'Undone: 0'
+test "$(cat "$tmp/errors")" = 'invalid input'
+test "$(wc -l < "$tmp/after")" = 3
+test "$(wc -l < "$tmp/residents")" = 1
 echo '07 OK'
 
 program_name=lab08
